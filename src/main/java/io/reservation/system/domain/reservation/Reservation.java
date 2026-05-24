@@ -17,7 +17,7 @@ import java.time.LocalDateTime;
                         name = "uk_slot_user",
                         columnNames = {"slot_id", "user_id"}
                 )
-        }
+        } // prevent duplicate bookings for the same user at the database level
 )
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Reservation {

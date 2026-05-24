@@ -1,0 +1,33 @@
+package io.reservation.system.domain.reservation.strategy;
+
+import io.reservation.system.common.exception.BusinessException;
+import io.reservation.system.common.exception.ErrorCode;
+import io.reservation.system.domain.reservation.Reservation;
+import io.reservation.system.domain.reservation.ReservationRepository;
+import io.reservation.system.domain.slot.Slot;
+import io.reservation.system.domain.slot.SlotRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+@Component("pessimistic")
+@RequiredArgsConstructor
+public class PessimisticLockStrategy implements ReservationStrategy {
+
+    private final SlotRepository slotRepository;
+    private final ReservationRepository reservationRepository;
+
+    @Transactional
+    @Override
+    public Reservation reserve(Long slotId, Long userId) {
+        Slot slot = slotRepository.findIdWithPessimisticLock(slotId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.SLOT_NOT_FOUND));
+
+
+        slot.decreaseCapacity();
+        return reservationRepository.save(Reservation.create(slot, userId));
+    }
+
+    @Override
+    public String strategyName() { return "pessimistic"; }
+}

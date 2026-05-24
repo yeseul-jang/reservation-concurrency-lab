@@ -8,7 +8,8 @@ public enum ErrorCode {
     NO_REMAINING_CAPACITY(HttpStatus.CONFLICT, "NO_REMAINING_CAPACITY", "No remaining capacity"),
     DUPLICATE_RESERVATION(HttpStatus.CONFLICT, "DUPLICATE_RESERVATION", "Reservation already exists"),
     INVALID_REQUEST(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid request"),
-    INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR", "Internal server error");
+    INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR", "Internal server error"),
+    CONFLICT_RESERVATION(HttpStatus.CONFLICT, "CONFLICT_RESERVATION","Reservation conflict, please try again");
 
     private final HttpStatus status;
     private final String code;

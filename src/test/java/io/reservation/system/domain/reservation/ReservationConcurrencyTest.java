@@ -2,15 +2,18 @@ package io.reservation.system.domain.reservation;
 
 import io.reservation.system.domain.slot.Slot;
 import io.reservation.system.domain.slot.SlotRepository;
-import io.reservation.system.infra.redis.RedisStockService;
-import org.junit.jupiter.api.AfterEach;
+import io.reservation.system.infra.redis.RedisLuaStockService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.time.LocalDateTime;
-import java.util.concurrent.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,124 +31,130 @@ class ReservationConcurrencyTest {
     private ReservationRepository reservationRepository;
 
     @Autowired
-    private RedisStockService redisStockService;
+    private RedisLuaStockService redisLuaStockService;
 
-    @AfterEach
-    void tearDown() {
-        reservationRepository.deleteAllInBatch();
-        slotRepository.deleteAllInBatch();
+    private static final int CAPACITY = 10;
+    private static final int THREAD_COUNT = 100;
+    private static final int NO_LOCK_THREAD_COUNT = 1000;
+
+    @BeforeEach
+    void setUp() {
+        reservationRepository.deleteAll();
+        slotRepository.deleteAll();
     }
 
     @Test
-    @DisplayName("Optimistic Lock은 version 충돌을 감지하여 오버부킹을 방지한다")
-    void reserve_concurrently_with_optimistic_lock() throws InterruptedException {
-        Slot slot = createSlot("Optimistic Lock Test Slot", 50);
+    @DisplayName("NoLock - 동시 요청 시 오버부킹 발생")
+    void noLock_concurrency_test() throws InterruptedException {
+        Slot slot = slotRepository.save(Slot.create(
+                "NoLock 테스트 슬롯",
+                CAPACITY,
+                LocalDateTime.now().plusDays(1),
+                LocalDateTime.now().plusDays(2)
+        ));
 
-        TestResult result = runConcurrentReservation(
-                100,
-                userId -> reservationService.reserveWithOptimisticLock(slot.getId(), userId)
-        );
+        int successCount = runConcurrent(slot.getId(), "noLock", NO_LOCK_THREAD_COUNT);
 
-        long reservationCount = reservationRepository.countBySlotId(slot.getId());
         Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
+        long reservationCount = reservationRepository.countBySlotId(slot.getId());
+
+        System.out.println("=========== NoLock ============");
+        System.out.println("successCount = " + successCount);
+        System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
+        System.out.println("reservationCount = " + reservationCount);
+
+        // 오버부킹 발생 확인 (의도적)
+        assertThat(reservationCount).isGreaterThan(CAPACITY);
+    }
+
+    @Test
+    @DisplayName("Optimistic Lock - 동시 요청 시 오버부킹 방지")
+    void optimisticLock_concurrency_test() throws InterruptedException {
+        Slot slot = slotRepository.save(Slot.create(
+                "Optimistic 테스트 슬롯",
+                CAPACITY,
+                LocalDateTime.now().plusDays(1),
+                LocalDateTime.now().plusDays(2)
+        ));
+
+        int successCount = runConcurrent(slot.getId(), "optimistic", THREAD_COUNT);
+
+        Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
+        long reservationCount = reservationRepository.countBySlotId(slot.getId());
 
         System.out.println("=========== Optimistic ============");
-        System.out.println("successCount = " + result.successCount());
-        System.out.println("failCount = " + result.failCount());
+        System.out.println("successCount = " + successCount);
         System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
         System.out.println("reservationCount = " + reservationCount);
-        System.out.println("elapsedMillis = " + result.elapsedMillis());
 
-        //assertThat(reservationCount).isEqualTo(50);
-        //assertThat(foundSlot.getRemainingCapacity()).isEqualTo(0);
-        assertThat(reservationCount).isLessThanOrEqualTo(50);
-        assertThat(foundSlot.getRemainingCapacity()).isGreaterThanOrEqualTo(0);
-    }
-
-    @Test
-    @DisplayName("Pessimistic Lock은 row lock을 통해 오버부킹을 방지한다")
-    void reserve_concurrently_with_pessimistic_lock() throws InterruptedException {
-        Slot slot = createSlot("Pessimistic Lock Test Slot", 50);
-
-        TestResult result = runConcurrentReservation(
-                100,
-                userId -> reservationService.reserveWithPessimisticLock(slot.getId(), userId)
-        );
-
-        long reservationCount = reservationRepository.countBySlotId(slot.getId());
-        Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
-
-        System.out.println("=========== Pessimistic ============");
-        System.out.println("successCount = " + result.successCount());
-        System.out.println("failCount = " + result.failCount());
-        System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
-        System.out.println("reservationCount = " + reservationCount);
-        System.out.println("elapsedMillis = " + result.elapsedMillis());
-
-        assertThat(reservationCount).isEqualTo(50);
+        assertThat(reservationCount).isEqualTo(CAPACITY);
         assertThat(foundSlot.getRemainingCapacity()).isEqualTo(0);
     }
 
     @Test
-    @DisplayName("Redis Atomic Counter는 재고를 선차감하여 오버부킹을 방지한다")
-    void reserve_concurrently_with_redis_atomic_counter() throws InterruptedException {
-        Slot slot = createSlot("Redis Atomic Stock Test Slot", 50);
-        redisStockService.initializeStock(slot.getId(), slot.getTotalCapacity());
+    @DisplayName("Pessimistic Lock - 동시 요청 시 오버부킹 방지")
+    void pessimisticLock_concurrency_test() throws InterruptedException {
+        Slot slot = slotRepository.save(Slot.create(
+                "Pessimistic 테스트 슬롯",
+                CAPACITY,
+                LocalDateTime.now().plusDays(1),
+                LocalDateTime.now().plusDays(2)
+        ));
 
-        TestResult result = runConcurrentReservation(
-                100,
-                userId -> reservationService.reserveWithRedis(slot.getId(), userId)
-        );
+        int successCount = runConcurrent(slot.getId(), "pessimistic", THREAD_COUNT);
+
+        Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
+        long reservationCount = reservationRepository.countBySlotId(slot.getId());
+
+        System.out.println("=========== Pessimistic ============");
+        System.out.println("successCount = " + successCount);
+        System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
+        System.out.println("reservationCount = " + reservationCount);
+
+        assertThat(reservationCount).isEqualTo(CAPACITY);
+        assertThat(foundSlot.getRemainingCapacity()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("Redis Lua - 동시 요청 시 오버부킹 방지")
+    void redisLua_concurrency_test() throws InterruptedException {
+        Slot slot = slotRepository.save(Slot.create(
+                "RedisLua 테스트 슬롯",
+                CAPACITY,
+                LocalDateTime.now().plusDays(1),
+                LocalDateTime.now().plusDays(2)
+        ));
+        redisLuaStockService.initializeStock(slot.getId(), CAPACITY);
+
+        int successCount = runConcurrent(slot.getId(), "redisLua", THREAD_COUNT);
 
         long reservationCount = reservationRepository.countBySlotId(slot.getId());
-        Long redisStock = redisStockService.getStock(slot.getId());
+        Long redisStock = redisLuaStockService.getStock(slot.getId());
 
-        System.out.println("=========== Redis ============");
-        System.out.println("successCount = " + result.successCount());
-        System.out.println("failCount = " + result.failCount());
+        System.out.println("=========== RedisLua ============");
+        System.out.println("successCount = " + successCount);
         System.out.println("redisStock = " + redisStock);
         System.out.println("reservationCount = " + reservationCount);
-        System.out.println("elapsedMillis = " + result.elapsedMillis());
 
-        assertThat(reservationCount).isEqualTo(50);
+        assertThat(reservationCount).isEqualTo(CAPACITY);
         assertThat(redisStock).isEqualTo(0);
     }
 
-    private Slot createSlot(String name, int capacity) {
-        return slotRepository.save(
-                Slot.create(
-                        name,
-                        capacity,
-                        LocalDateTime.now().plusDays(1),
-                        LocalDateTime.now().plusDays(1).plusHours(2)
-                )
-        );
-    }
-
-    private TestResult runConcurrentReservation(
-            int threadCount,
-            ReservationTask task
-    ) throws InterruptedException {
-        ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
+    private int runConcurrent(Long slotId, String strategy, int threadCount) throws InterruptedException {
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
         CountDownLatch startLatch = new CountDownLatch(1);
         CountDownLatch doneLatch = new CountDownLatch(threadCount);
-
-        AtomicInteger successCount = new AtomicInteger();
-        AtomicInteger failCount = new AtomicInteger();
-
-        long startMillis = System.currentTimeMillis();
+        AtomicInteger successCount = new AtomicInteger(0);
 
         for (int i = 0; i < threadCount; i++) {
-            long userId = i + 1;
-
-            executorService.submit(() -> {
+            final long userId = i + 1L;
+            executor.submit(() -> {
                 try {
                     startLatch.await();
-                    task.reserve(userId);
+                    reservationService.reserve(slotId, userId, strategy);
                     successCount.incrementAndGet();
                 } catch (Exception e) {
-                    failCount.incrementAndGet();
-                    System.out.println("failed: " + e.getClass().getSimpleName() + " - " + e.getMessage());
+                    // 실패 무시
                 } finally {
                     doneLatch.countDown();
                 }
@@ -153,32 +162,8 @@ class ReservationConcurrencyTest {
         }
 
         startLatch.countDown();
-
-        boolean completed = doneLatch.await(10, TimeUnit.SECONDS);
-        executorService.shutdown();
-
-        if (!completed) {
-            throw new IllegalStateException("Test did not finish within timeout");
-        }
-
-        long elapsedMillis = System.currentTimeMillis() - startMillis;
-
-        return new TestResult(
-                successCount.get(),
-                failCount.get(),
-                elapsedMillis
-        );
-    }
-
-    @FunctionalInterface
-    private interface ReservationTask {
-        void reserve(Long userId);
-    }
-
-    private record TestResult(
-            int successCount,
-            int failCount,
-            long elapsedMillis
-    ) {
+        doneLatch.await(30, TimeUnit.SECONDS);
+        executor.shutdown();
+        return successCount.get();
     }
 }

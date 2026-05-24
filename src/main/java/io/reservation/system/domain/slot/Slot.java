@@ -83,6 +83,12 @@ public class Slot {
         this.updatedAt = LocalDateTime.now();
     }
 
+    // for overbooking testing
+    public void decreaseCapacityWithoutValidation() {
+        this.remainingCapacity -= 1;
+        this.updatedAt = LocalDateTime.now();
+    }
+
     public void increaseCapacity() {
         if (this.remainingCapacity >= this.totalCapacity) {
             throw new IllegalStateException("Remaining capacity cannot exceed total capacity");

@@ -21,7 +21,8 @@ public class ReservationController {
 
         Reservation reservation = reservationService.reserve(
                 slotId,
-                request.userId()
+                request.userId(),
+                request.strategy()
         );
 
         return ReservationResponse.from(reservation);
