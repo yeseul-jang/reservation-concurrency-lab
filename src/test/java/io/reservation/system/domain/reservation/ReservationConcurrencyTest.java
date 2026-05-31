@@ -53,18 +53,16 @@ class ReservationConcurrencyTest {
                 LocalDateTime.now().plusDays(2)
         ));
 
-        int successCount = runConcurrent(slot.getId(), "noLock", NO_LOCK_THREAD_COUNT);
+        TestResult result = runConcurrent(slot.getId(), "noLock", NO_LOCK_THREAD_COUNT);
 
         Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
         long reservationCount = reservationRepository.countBySlotId(slot.getId());
 
-        System.out.println("=========== NoLock ============");
-        System.out.println("successCount = " + successCount);
-        System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
-        System.out.println("reservationCount = " + reservationCount);
+        printResult("NoLock", result, foundSlot.getRemainingCapacity(), reservationCount);
 
         // 오버부킹 발생 확인 (의도적)
         assertThat(reservationCount).isGreaterThan(CAPACITY);
+        assertThat(foundSlot.getRemainingCapacity()).isLessThan(0);
     }
 
     @Test
@@ -77,15 +75,12 @@ class ReservationConcurrencyTest {
                 LocalDateTime.now().plusDays(2)
         ));
 
-        int successCount = runConcurrent(slot.getId(), "optimistic", THREAD_COUNT);
+        TestResult result = runConcurrent(slot.getId(), "optimistic", THREAD_COUNT);
 
         Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
         long reservationCount = reservationRepository.countBySlotId(slot.getId());
 
-        System.out.println("=========== Optimistic ============");
-        System.out.println("successCount = " + successCount);
-        System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
-        System.out.println("reservationCount = " + reservationCount);
+        printResult("Optimistic", result, foundSlot.getRemainingCapacity(), reservationCount);
 
         assertThat(reservationCount).isEqualTo(CAPACITY);
         assertThat(foundSlot.getRemainingCapacity()).isEqualTo(0);
@@ -101,16 +96,15 @@ class ReservationConcurrencyTest {
                 LocalDateTime.now().plusDays(2)
         ));
 
-        int successCount = runConcurrent(slot.getId(), "pessimistic", THREAD_COUNT);
+        TestResult result = runConcurrent(slot.getId(), "pessimistic", THREAD_COUNT);
 
         Slot foundSlot = slotRepository.findById(slot.getId()).orElseThrow();
         long reservationCount = reservationRepository.countBySlotId(slot.getId());
 
-        System.out.println("=========== Pessimistic ============");
-        System.out.println("successCount = " + successCount);
-        System.out.println("remainingCapacity = " + foundSlot.getRemainingCapacity());
-        System.out.println("reservationCount = " + reservationCount);
+        printResult("Pessimistic", result, foundSlot.getRemainingCapacity(), reservationCount);
 
+        assertThat(result.successCount()).isEqualTo(CAPACITY);
+        assertThat(result.failCount()).isEqualTo(THREAD_COUNT - CAPACITY);
         assertThat(reservationCount).isEqualTo(CAPACITY);
         assertThat(foundSlot.getRemainingCapacity()).isEqualTo(0);
     }
@@ -126,25 +120,32 @@ class ReservationConcurrencyTest {
         ));
         redisLuaStockService.initializeStock(slot.getId(), CAPACITY);
 
-        int successCount = runConcurrent(slot.getId(), "redisLua", THREAD_COUNT);
+        TestResult result = runConcurrent(slot.getId(), "redisLua", THREAD_COUNT);
 
         long reservationCount = reservationRepository.countBySlotId(slot.getId());
         Long redisStock = redisLuaStockService.getStock(slot.getId());
 
         System.out.println("=========== RedisLua ============");
-        System.out.println("successCount = " + successCount);
+        System.out.println("requestCount = " + result.requestCount());
+        System.out.println("successCount = " + result.successCount());
+        System.out.println("failCount = " + result.failCount());
         System.out.println("redisStock = " + redisStock);
         System.out.println("reservationCount = " + reservationCount);
+        System.out.println("elapsedMillis = " + result.elapsedMillis());
+        System.out.println("throughput = " + result.throughputPerSecond() + " requests/sec");
 
+        assertThat(result.successCount()).isEqualTo(CAPACITY);
+        assertThat(result.failCount()).isEqualTo(THREAD_COUNT - CAPACITY);
         assertThat(reservationCount).isEqualTo(CAPACITY);
         assertThat(redisStock).isEqualTo(0);
     }
 
-    private int runConcurrent(Long slotId, String strategy, int threadCount) throws InterruptedException {
+    private TestResult runConcurrent(Long slotId, String strategy, int threadCount) throws InterruptedException {
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
         CountDownLatch startLatch = new CountDownLatch(1);
         CountDownLatch doneLatch = new CountDownLatch(threadCount);
         AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger failCount = new AtomicInteger(0);
 
         for (int i = 0; i < threadCount; i++) {
             final long userId = i + 1L;
@@ -154,16 +155,54 @@ class ReservationConcurrencyTest {
                     reservationService.reserve(slotId, userId, strategy);
                     successCount.incrementAndGet();
                 } catch (Exception e) {
-                    // 실패 무시
+                    failCount.incrementAndGet();
                 } finally {
                     doneLatch.countDown();
                 }
             });
         }
 
+        long startMillis = System.currentTimeMillis();
         startLatch.countDown();
         doneLatch.await(30, TimeUnit.SECONDS);
         executor.shutdown();
-        return successCount.get();
+        long elapsedMillis = System.currentTimeMillis() - startMillis;
+
+        return new TestResult(
+                threadCount,
+                successCount.get(),
+                failCount.get(),
+                elapsedMillis
+        );
+    }
+
+    private void printResult(
+            String name,
+            TestResult result,
+            int remainingCapacity,
+            long reservationCount
+    ) {
+        System.out.println("=========== " + name + " ============");
+        System.out.println("requestCount = " + result.requestCount());
+        System.out.println("successCount = " + result.successCount());
+        System.out.println("failCount = " + result.failCount());
+        System.out.println("remainingCapacity = " + remainingCapacity);
+        System.out.println("reservationCount = " + reservationCount);
+        System.out.println("elapsedMillis = " + result.elapsedMillis());
+        System.out.println("throughput = " + result.throughputPerSecond() + " requests/sec");
+    }
+
+    private record TestResult(
+            int requestCount,
+            int successCount,
+            int failCount,
+            long elapsedMillis
+    ) {
+        double throughputPerSecond() {
+            if (elapsedMillis == 0) {
+                return requestCount;
+            }
+            return requestCount * 1000.0 / elapsedMillis;
+        }
     }
 }
