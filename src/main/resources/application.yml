@@ -3,9 +3,9 @@ spring:
     name: reservation-system
 
   datasource:
-    url: jdbc:mysql://localhost:3306/reservation?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul
-    username: reservation_user
-    password: reservation_pass
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/reservation?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul}
+    username: ${SPRING_DATASOURCE_USERNAME:reservation_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:reservation_pass}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
   jpa:
@@ -19,8 +19,26 @@ spring:
 
   data:
     redis:
-      host: localhost
-      port: 6379
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
 
 server:
   port: 8080
+
+reservation:
+  strategy:
+    default-strategy: ${RESERVATION_STRATEGY_DEFAULT:pessimistic}
+  lock:
+    optimistic:
+      max-retry: ${RESERVATION_LOCK_OPTIMISTIC_MAX_RETRY:3}
+      retry-delay-ms: ${RESERVATION_LOCK_OPTIMISTIC_RETRY_DELAY_MS:50}
+    pessimistic:
+      timeout-ms: ${RESERVATION_LOCK_PESSIMISTIC_TIMEOUT_MS:3000}
+  redis:
+    stock-ttl-seconds: ${RESERVATION_REDIS_STOCK_TTL_SECONDS:3600}
+    rollback-retry:
+      enabled: ${RESERVATION_REDIS_ROLLBACK_RETRY_ENABLED:true}
+      initial-delay-ms: ${RESERVATION_REDIS_ROLLBACK_RETRY_INITIAL_DELAY_MS:10000}
+      fixed-delay-ms: ${RESERVATION_REDIS_ROLLBACK_RETRY_FIXED_DELAY_MS:30000}
+      max-attempts: ${RESERVATION_REDIS_ROLLBACK_RETRY_MAX_ATTEMPTS:5}
+      batch-size: ${RESERVATION_REDIS_ROLLBACK_RETRY_BATCH_SIZE:50}
