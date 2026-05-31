@@ -1,14 +1,18 @@
 package io.reservation.system.infra.redis;
 
+import io.reservation.system.support.ReservationProperties;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class RedisLuaStockService {
 
     private static final String STOCK_KEY_PREFIX = "stock:";
@@ -25,9 +29,16 @@ public class RedisLuaStockService {
                     "return 1";
 
     private final StringRedisTemplate stringRedisTemplate;
+    private final ReservationProperties reservationProperties;
 
     public void initializeStock(Long slotId, int stock) {
-        stringRedisTemplate.opsForValue().set(stockKey(slotId), String.valueOf(stock));
+        long ttlSeconds = reservationProperties.redis().stockTtlSeconds();
+        stringRedisTemplate.opsForValue().set(
+                stockKey(slotId),
+                String.valueOf(stock),
+                Duration.ofSeconds(ttlSeconds)
+        );
+        log.debug("Redis stock initialized. slotId={}, stock={}, ttlSeconds={}", slotId, stock, ttlSeconds);
     }
 
     public boolean decreaseStock(Long slotId) {
@@ -37,6 +48,7 @@ public class RedisLuaStockService {
         );
 
         if (result == null || result == -2L) {
+            log.warn("Redis stock is not initialized. slotId={}", slotId);
             throw new IllegalStateException("Redis stock not initialized. slotId=" + slotId);
         }
 
