@@ -2,7 +2,10 @@ package io.reservation.system.common.exception;
 
 import io.reservation.system.common.response.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -48,6 +51,28 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(ErrorCode.INVALID_REQUEST.getStatus())
+                .body(response);
+    }
+
+    @ExceptionHandler({
+            OptimisticLockingFailureException.class,
+            PessimisticLockingFailureException.class,
+            CannotAcquireLockException.class
+    })
+    public ResponseEntity<ErrorResponse> handleConcurrencyException(
+            Exception e,
+            HttpServletRequest request
+    ) {
+        ErrorResponse response = new ErrorResponse(
+                LocalDateTime.now(),
+                ErrorCode.CONFLICT_RESERVATION.getStatus().value(),
+                ErrorCode.CONFLICT_RESERVATION.getCode(),
+                ErrorCode.CONFLICT_RESERVATION.getMessage(),
+                request.getRequestURI()
+        );
+
+        return ResponseEntity
+                .status(ErrorCode.CONFLICT_RESERVATION.getStatus())
                 .body(response);
     }
 

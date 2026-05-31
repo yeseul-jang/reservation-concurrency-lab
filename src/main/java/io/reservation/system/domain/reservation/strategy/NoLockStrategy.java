@@ -23,9 +23,9 @@ public class NoLockStrategy implements ReservationStrategy {
         Slot slot = slotRepository.findById(slotId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.SLOT_NOT_FOUND));
 
-
-        //slot.decreaseCapacity();
-        slot.decreaseCapacityWithoutValidation(); // overbooking testing
+        // Intentionally bypasses capacity validation to reproduce overbooking in concurrency tests.
+        // This strategy exists only as a baseline for comparing lock strategies.
+        slot.decreaseCapacityWithoutValidation();
         return reservationRepository.save(Reservation.create(slot, userId));
     }
 
